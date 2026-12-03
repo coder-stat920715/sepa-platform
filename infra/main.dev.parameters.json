@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environment": { "value": "dev" },
+    "postgresSkuName": { "value": "Standard_B2s" },
+    "postgresSkuTier": { "value": "Burstable" },
+    "postgresHighAvailability": { "value": false },
+    "redisCapacity": { "value": 1 },
+    "aksNodeVmSize": { "value": "Standard_D2s_v5" },
+    "aksMinNodes": { "value": 2 },
+    "aksMaxNodes": { "value": 3 },
+    "enablePurgeProtection": { "value": false }
+  }
+}

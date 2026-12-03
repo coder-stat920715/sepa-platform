@@ -1,0 +1,4 @@
+# SPRING_PROFILES_ACTIVE=local adds a demo sanctions list
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed

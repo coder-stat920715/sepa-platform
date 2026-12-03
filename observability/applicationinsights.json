@@ -1,0 +1,27 @@
+{
+  "instrumentation": {
+    "micrometer": {
+      "enabled": true,
+      "reportingIntervalSeconds": 60
+    },
+    "logging": {
+      "level": "INFO"
+    }
+  },
+  "customDimensions": {
+    "platform": "sepa-instant-payments"
+  },
+  "selfDiagnostics": {
+    "level": "warn"
+  },
+  "preview": {
+    "captureHttpServerHeaders": {
+      "requestHeaders": [
+        "X-Correlation-ID"
+      ],
+      "responseHeaders": [
+        "X-Correlation-ID"
+      ]
+    }
+  }
+}

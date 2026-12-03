@@ -1,0 +1,7 @@
+# Activate with: SPRING_PROFILES_ACTIVE=local  (adds demo accounts via Flyway seed migration)
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed
+logging:
+  level:
+    com.sepaplatform: DEBUG

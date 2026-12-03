@@ -1,0 +1,229 @@
+# SEPA instant payment platform: build, test, scan, package, deploy.
+#
+#   Build    Maven verify (JUnit 5, Testcontainers ITs, JaCoCo), SonarQube + quality gate, Trivy (deps/secrets, IaC)
+#   Package  Docker build -> Trivy image scan -> push to ACR (4 services in parallel; no push for pull requests)
+#   Dev      Bicep infra -> DB roles -> kustomize to AKS -> rollout + smoke test      (main, release/*)
+#   Prod     what-if -> manual approval (environment check) -> same steps             (main only)
+#
+# One-time setup is documented in docs/deployment.md (service connections, variable group, environments).
+
+name: $(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include: [main, 'release/*']
+  paths:
+    exclude: ['docs/**', '*.md']
+
+pr:
+  branches:
+    include: [main]
+
+parameters:
+  - name: enableSonar
+    displayName: Run SonarQube analysis and wait for the quality gate
+    type: boolean
+    default: true
+
+variables:
+  # Variable group "sepa-platform" supplies: azureServiceConnection, sonarServiceConnection, acrName, acrResourceGroup,
+  # location, resourceGroupDev, resourceGroupProd, postgresAdminPasswordDev/Prod (secret), entraTenantId, jwtAudience
+  - group: sepa-platform
+  - name: imageTag
+    value: $(Build.BuildId)
+  - name: MAVEN_CACHE_FOLDER
+    value: $(Pipeline.Workspace)/.m2/repository
+  - name: TRIVY_IMAGE
+    value: aquasec/trivy:0.58.1
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  # ------------------------------------------------------------------------------------------------ 1. BUILD
+  - stage: Build
+    displayName: Build, test and scan
+    jobs:
+      - job: BuildTest
+        displayName: Maven verify + Sonar + Trivy
+        timeoutInMinutes: 40
+        steps:
+          - checkout: self
+            fetchDepth: 0                          # full history: Sonar needs it for blame and new-code detection
+
+          - task: Cache@2
+            displayName: Cache Maven repository
+            inputs:
+              key: 'maven | "$(Agent.OS)" | **/pom.xml'
+              restoreKeys: |
+                maven | "$(Agent.OS)"
+              path: $(MAVEN_CACHE_FOLDER)
+
+          - ${{ if eq(parameters.enableSonar, true) }}:
+              - task: SonarQubePrepare@6
+                displayName: Sonar - prepare
+                inputs:
+                  SonarQube: $(sonarServiceConnection)
+                  scannerMode: Other
+                  extraProperties: |
+                    sonar.projectKey=sepa-platform
+                    sonar.projectName=SEPA Instant Payment Platform
+                    sonar.coverage.exclusions=**/*Application.java,**/config/**
+
+          # JDK 21 is preinstalled on ubuntu-latest. 'verify' = unit tests (surefire), integration tests (failsafe,
+          # Testcontainers needs Docker, available on hosted agents) and the JaCoCo report.
+          - task: Maven@4
+            displayName: Maven verify
+            inputs:
+              mavenPomFile: pom.xml
+              goals: verify
+              options: -B -ntp -Dmaven.repo.local=$(MAVEN_CACHE_FOLDER)
+              publishJUnitResults: false
+              javaHomeOption: Path
+              jdkDirectory: $(JAVA_HOME_21_X64)
+              ${{ if eq(parameters.enableSonar, true) }}:
+                sonarQubeRunAnalysis: true
+                sqMavenPluginVersionChoice: latest
+
+          - ${{ if eq(parameters.enableSonar, true) }}:
+              - task: SonarQubePublish@6
+                displayName: Sonar - quality gate
+                inputs:
+                  pollingTimeoutSec: '300'
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: |
+                **/target/surefire-reports/TEST-*.xml
+                **/target/failsafe-reports/TEST-*.xml
+              mergeTestResults: true
+              testRunTitle: SEPA platform
+
+          - task: PublishCodeCoverageResults@2
+            displayName: Publish code coverage
+            condition: succeededOrFailed()
+            inputs:
+              summaryFileLocation: '**/target/site/jacoco/jacoco.xml'
+
+          # Fail the build on HIGH/CRITICAL fixable vulnerabilities in dependencies and on committed secrets.
+          - script: |
+              set -euo pipefail
+              docker run --rm -v "$(Build.SourcesDirectory)":/src -w /src $(TRIVY_IMAGE) fs \
+                --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+                --skip-dirs '**/target' --ignorefile /src/.trivyignore .
+            displayName: Trivy - dependencies and secrets (blocking)
+
+          # Misconfiguration report for Kubernetes manifests and ARM output; informational, tune before enforcing.
+          - script: |
+              docker run --rm -v "$(Build.SourcesDirectory)":/src -w /src $(TRIVY_IMAGE) config \
+                --severity HIGH,CRITICAL --exit-code 0 k8s
+            displayName: Trivy - Kubernetes misconfiguration (report only)
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish k8s manifests
+            inputs:
+              targetPath: $(Build.SourcesDirectory)/k8s
+              artifact: k8s
+          - task: PublishPipelineArtifact@1
+            displayName: Publish infrastructure code
+            inputs:
+              targetPath: $(Build.SourcesDirectory)/infra
+              artifact: infra
+
+  # ------------------------------------------------------------------------------------------------ 2. PACKAGE
+  - stage: Package
+    displayName: Build, scan and push images
+    dependsOn: Build
+    jobs:
+      - job: EnsureRegistry
+        displayName: Ensure Azure Container Registry
+        condition: ne(variables['Build.Reason'], 'PullRequest')
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            displayName: Deploy registry.bicep (idempotent)
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az group create --name "$(acrResourceGroup)" --location "$(location)" --output none
+                az deployment group create --resource-group "$(acrResourceGroup)" \
+                  --template-file infra/registry.bicep --parameters acrName="$(acrName)" --output none
+
+      - job: Images
+        displayName: Image
+        dependsOn: EnsureRegistry
+        condition: in(dependencies.EnsureRegistry.result, 'Succeeded', 'Skipped')
+        timeoutInMinutes: 30
+        strategy:
+          maxParallel: 4
+          matrix:
+            ledger:
+              service: account-ledger-service
+            payment:
+              service: payment-orchestrator-service
+            fraud:
+              service: fraud-screening-service
+            gateway:
+              service: api-gateway
+        variables:
+          image: $(acrName).azurecr.io/sepa/$(service):$(imageTag)
+        steps:
+          - checkout: self
+
+          - script: |
+              set -euo pipefail
+              BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              DOCKER_BUILDKIT=1 docker build -f "$(service)/Dockerfile" \
+                --build-arg VCS_REF="$(Build.SourceVersion)" --build-arg BUILD_DATE="$BUILD_DATE" \
+                -t "$(image)" .
+            displayName: Docker build ($(service))
+
+          # Nothing is pushed unless the image is clean of fixable HIGH/CRITICAL vulnerabilities.
+          - script: |
+              set -euo pipefail
+              docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                -v "$(Build.SourcesDirectory)/.trivyignore":/ignore/.trivyignore \
+                $(TRIVY_IMAGE) image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+                --ignorefile /ignore/.trivyignore "$(image)"
+            displayName: Trivy - image scan (blocking)
+
+          - task: AzureCLI@2
+            displayName: Push to ACR
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az acr login --name "$(acrName)"
+                docker push "$(image)"
+
+  # ------------------------------------------------------------------------------------------------ 3. DEV
+  - template: pipelines/deploy-stage.yml
+    parameters:
+      environmentName: dev
+      dependsOn: [Package]
+      condition: >-
+        and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'),
+        or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), startsWith(variables['Build.SourceBranch'], 'refs/heads/release/')))
+      resourceGroup: $(resourceGroupDev)
+      postgresAdminPassword: $(postgresAdminPasswordDev)
+      requireWhatIf: false
+
+  # ------------------------------------------------------------------------------------------------ 4. PROD
+  # Add an Approval check to the Azure DevOps environment "sepa-prod" (Pipelines > Environments > Approvals and checks).
+  - template: pipelines/deploy-stage.yml
+    parameters:
+      environmentName: prod
+      dependsOn: [Deploy_dev]
+      condition: and(succeeded('Deploy_dev'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+      resourceGroup: $(resourceGroupProd)
+      postgresAdminPassword: $(postgresAdminPasswordProd)
+      requireWhatIf: true

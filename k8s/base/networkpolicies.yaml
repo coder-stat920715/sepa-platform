@@ -1,0 +1,167 @@
+# Zero-trust network: deny everything, then allow only the flows the architecture needs.
+# Services behind the gateway do not validate tokens themselves; this is their trust boundary.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app-routing-system
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: account-ledger-service
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment-orchestrator-service
+      ports:
+        - protocol: TCP
+          port: 8082
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6380
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: account-ledger-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: account-ledger-service
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api-gateway
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: payment-orchestrator-service
+      ports:
+        - protocol: TCP
+          port: 8081
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payment-orchestrator-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: payment-orchestrator-service
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api-gateway
+      ports:
+        - protocol: TCP
+          port: 8082
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: account-ledger-service
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6380
+        - protocol: TCP
+          port: 5671
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fraud-screening-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fraud-screening-service
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6380
+        - protocol: TCP
+          port: 5671
+        - protocol: TCP
+          port: 443

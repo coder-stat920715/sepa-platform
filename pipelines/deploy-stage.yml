@@ -1,0 +1,177 @@
+# Deploys one environment: infrastructure (Bicep) -> database roles -> Kubernetes (kustomize) -> verification.
+parameters:
+  - name: environmentName            # dev | prod
+    type: string
+  - name: dependsOn
+    type: object
+    default: []
+  - name: condition
+    type: string
+  - name: resourceGroup
+    type: string
+  - name: postgresAdminPassword
+    type: string
+  - name: requireWhatIf
+    type: boolean
+    default: false
+
+stages:
+  - stage: Deploy_${{ parameters.environmentName }}
+    displayName: Deploy ${{ parameters.environmentName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
+    jobs:
+      - deployment: Deploy
+        displayName: Infrastructure and application (${{ parameters.environmentName }})
+        timeoutInMinutes: 60
+        environment: sepa-${{ parameters.environmentName }}      # approvals and checks are attached to this environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                # Artifacts 'infra' and 'k8s' are downloaded automatically to $(Pipeline.Workspace)/<name>
+
+                # ---------------------------------------------------------------- infrastructure
+                - task: AzureCLI@2
+                  displayName: Provision infrastructure (Bicep)
+                  env:
+                    PG_PASSWORD: ${{ parameters.postgresAdminPassword }}
+                    WHAT_IF: ${{ parameters.requireWhatIf }}
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    inlineScript: |
+                      set -euo pipefail
+                      RG="${{ parameters.resourceGroup }}"
+                      INFRA="$(Pipeline.Workspace)/infra"
+                      az group create --name "$RG" --location "$(location)" --output none
+
+                      DEPLOYER_OID="$(az ad sp show --id "$servicePrincipalId" --query id -o tsv)"
+                      ARGS=(--resource-group "$RG" --template-file "$INFRA/main.bicep"
+                            --parameters "@$INFRA/main.${{ parameters.environmentName }}.parameters.json"
+                            --parameters postgresAdminPassword="$PG_PASSWORD" deployerPrincipalId="$DEPLOYER_OID"
+                                         acrName="$(acrName)" acrResourceGroup="$(acrResourceGroup)")
+
+                      if [ "${WHAT_IF,,}" = "true" ]; then
+                        echo "Planned infrastructure changes (review before approving the next stage):"
+                        az deployment group what-if "${ARGS[@]}"
+                      fi
+
+                      OUT="$(az deployment group create "${ARGS[@]}" --name "sepa-${{ parameters.environmentName }}-$(Build.BuildId)" \
+                              --query properties.outputs --output json)"
+
+                      setvar() { echo "##vso[task.setvariable variable=$1]$2"; }
+                      get()    { jq -r "$1" <<<"$OUT"; }
+                      svc()    { jq -r --arg k "$1" --arg f "$2" '.services.value[] | select(.key==$k) | .[$f]' <<<"$OUT"; }
+
+                      setvar aksName       "$(get '.aksName.value')"
+                      setvar pgFqdn        "$(get '.postgresFqdn.value')"
+                      setvar pgAdmin       "$(get '.postgresAdminLogin.value')"
+                      setvar redisHost     "$(get '.redisHost.value')"
+                      setvar sbFqdn        "$(get '.serviceBusFqdn.value')"
+                      echo "##vso[task.setvariable variable=appiConnectionString;issecret=true]$(get '.appInsightsConnectionString.value')"
+                      for k in ledger payment fraud gateway; do
+                        setvar "${k}ClientId"  "$(svc $k clientId)"
+                        setvar "${k}VaultName" "$(svc $k keyVaultName)"
+                        setvar "${k}VaultUri"  "$(svc $k keyVaultUri)"
+                      done
+
+                # ---------------------------------------------------------------- database roles
+                - task: AzureCLI@2
+                  displayName: Create per-service database roles and publish credentials to Key Vault
+                  env:
+                    PGPASSWORD: ${{ parameters.postgresAdminPassword }}
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      export PGHOST="$(pgFqdn)" PGADMIN="$(pgAdmin)"
+                      export KV_LEDGER="$(ledgerVaultName)" KV_PAYMENT="$(paymentVaultName)" KV_FRAUD="$(fraudVaultName)"
+                      bash "$(Pipeline.Workspace)/infra/scripts/bootstrap-db.sh"
+
+                # ---------------------------------------------------------------- kubernetes
+                - task: AzureCLI@2
+                  displayName: Deploy to AKS (kustomize)
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      az aks get-credentials --resource-group "${{ parameters.resourceGroup }}" --name "$(aksName)" --overwrite-existing
+                      K8S="$(Pipeline.Workspace)/k8s"
+                      ACR="$(acrName).azurecr.io"
+
+                      curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh \
+                        | bash -s -- 5.5.0 "$(Agent.TempDirectory)"
+                      KUSTOMIZE="$(Agent.TempDirectory)/kustomize"
+
+                      # workload identity: bind each ServiceAccount to its managed identity
+                      sed -i -e "s/__LEDGER_CLIENT_ID__/$(ledgerClientId)/" \
+                             -e "s/__PAYMENT_CLIENT_ID__/$(paymentClientId)/" \
+                             -e "s/__FRAUD_CLIENT_ID__/$(fraudClientId)/" \
+                             -e "s/__GATEWAY_CLIENT_ID__/$(gatewayClientId)/" "$K8S/base/serviceaccounts.yaml"
+
+                      kubectl apply -f "$K8S/base/namespace.yaml"
+
+                      # environment-specific, non-secret settings (secrets stay in Key Vault)
+                      kubectl -n sepa create configmap sepa-config \
+                        --from-literal=POSTGRES_HOST="$(pgFqdn)" \
+                        --from-literal=REDIS_HOST="$(redisHost)" \
+                        --from-literal=SERVICEBUS_NAMESPACE="$(sbFqdn)" \
+                        --from-literal=APPLICATIONINSIGHTS_CONNECTION_STRING="$(appiConnectionString)" \
+                        --from-literal=KEY_VAULT_ENDPOINT_LEDGER="$(ledgerVaultUri)" \
+                        --from-literal=KEY_VAULT_ENDPOINT_PAYMENT="$(paymentVaultUri)" \
+                        --from-literal=KEY_VAULT_ENDPOINT_FRAUD="$(fraudVaultUri)" \
+                        --from-literal=KEY_VAULT_ENDPOINT_GATEWAY="$(gatewayVaultUri)" \
+                        --from-literal=JWK_SET_URI="https://login.microsoftonline.com/$(entraTenantId)/discovery/v2.0/keys" \
+                        --from-literal=JWT_ISSUER="https://login.microsoftonline.com/$(entraTenantId)/v2.0" \
+                        --from-literal=JWT_AUDIENCE="$(jwtAudience)" \
+                        --dry-run=client -o yaml | kubectl apply -f -
+
+                      cd "$K8S/overlays/${{ parameters.environmentName }}"
+                      for s in account-ledger-service payment-orchestrator-service fraud-screening-service api-gateway; do
+                        "$KUSTOMIZE" edit set image "sepa/$s=$ACR/sepa/$s:$(imageTag)"
+                      done
+                      kubectl apply -k .
+
+                - task: AzureCLI@2
+                  displayName: Wait for rollout and smoke test
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      for d in account-ledger-service payment-orchestrator-service fraud-screening-service api-gateway; do
+                        kubectl -n sepa rollout status "deployment/$d" --timeout=420s
+                      done
+
+                      # port-forward goes through the API server, so it works despite the default-deny NetworkPolicies
+                      kubectl -n sepa port-forward svc/api-gateway 18080:80 >/dev/null 2>&1 &
+                      PF=$!
+                      trap 'kill $PF 2>/dev/null || true' EXIT
+                      sleep 5
+                      curl -fsS --max-time 10 http://localhost:18080/actuator/health/readiness
+                      echo
+                      CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://localhost:18080/api/v1/accounts/NL91ABNA0417164300)
+                      echo "unauthenticated API call -> HTTP $CODE (expected 401)"
+                      test "$CODE" = "401"
+
+                - task: AzureCLI@2
+                  displayName: Roll back on failure
+                  condition: failed()
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -uo pipefail
+                      az aks get-credentials --resource-group "${{ parameters.resourceGroup }}" --name "$(aksName)" --overwrite-existing || exit 0
+                      for d in account-ledger-service payment-orchestrator-service fraud-screening-service api-gateway; do
+                        kubectl -n sepa rollout undo "deployment/$d" || true
+                      done

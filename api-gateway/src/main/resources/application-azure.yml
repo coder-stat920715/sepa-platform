@@ -1,0 +1,34 @@
+# Key Vault secrets (dashes -> dots): spring-data-redis-password, gateway-security-jwk-set-uri,
+# gateway-security-issuer, gateway-security-audience
+spring:
+  cloud:
+    azure:
+      credential:
+        managed-identity-enabled: true
+        client-id: ${AZURE_CLIENT_ID:}
+      keyvault:
+        secret:
+          property-source-enabled: true
+          property-sources:
+            - name: sepa-keyvault
+              endpoint: ${KEY_VAULT_ENDPOINT}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: 6380
+      ssl:
+        enabled: true
+
+gateway:
+  upstream:
+    ledger-url: ${LEDGER_URL:http://account-ledger-service}
+    payments-url: ${PAYMENTS_URL:http://payment-orchestrator-service}
+
+management:
+  tracing:
+    sampling:
+      probability: 0.0
+  otlp:
+    tracing:
+      export:
+        enabled: false

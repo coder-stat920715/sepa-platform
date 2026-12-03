@@ -1,0 +1,35 @@
+spring:
+  cloud:
+    azure:
+      credential:
+        managed-identity-enabled: true
+        client-id: ${AZURE_CLIENT_ID:}
+      keyvault:
+        secret:
+          property-source-enabled: true
+          property-sources:
+            - name: sepa-keyvault
+              endpoint: ${KEY_VAULT_ENDPOINT}
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST}:5432/fraud?sslmode=require
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: 6380
+      ssl:
+        enabled: true
+
+sepa:
+  messaging:
+    service-bus:
+      connection-string: ""
+      fully-qualified-namespace: ${SERVICEBUS_NAMESPACE}
+
+management:
+  tracing:
+    sampling:
+      probability: 0.0
+  otlp:
+    tracing:
+      export:
+        enabled: false

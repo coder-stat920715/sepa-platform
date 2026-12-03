@@ -1,0 +1,28 @@
+# SPRING_PROFILES_ACTIVE=azure  (AKS / Container Apps)
+# Secrets are NOT in this file. They are read from Azure Key Vault with the workload's managed identity:
+#   Key Vault secret                 ->  Spring property
+#   spring-datasource-username       ->  spring.datasource.username
+#   spring-datasource-password       ->  spring.datasource.password
+spring:
+  cloud:
+    azure:
+      credential:
+        managed-identity-enabled: true
+        client-id: ${AZURE_CLIENT_ID:}          # client id of the user-assigned identity (workload identity)
+      keyvault:
+        secret:
+          property-source-enabled: true
+          property-sources:
+            - name: sepa-keyvault
+              endpoint: ${KEY_VAULT_ENDPOINT}   # https://<vault-name>.vault.azure.net/
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST}:5432/ledger?sslmode=require
+
+management:
+  tracing:
+    sampling:
+      probability: 0.0                          # spans come from the Application Insights Java agent instead
+  otlp:
+    tracing:
+      export:
+        enabled: false

@@ -1,0 +1,1966 @@
+{
+  "info": {
+    "name": "SEPA Instant Payment Platform",
+    "description": "End-to-end tests through the API gateway. Start the stack (see docs/testing-guide.md), pick the 'SEPA local' environment, then run the whole collection with the Collection Runner (folders 0 to 7, in order, 1 iteration). Folder 3 asserts exact balances, so run it on a fresh set of accounts (it creates its own).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "readToken",
+      "value": ""
+    },
+    {
+      "key": "debtorIban",
+      "value": ""
+    },
+    {
+      "key": "creditorIban",
+      "value": ""
+    },
+    {
+      "key": "richDebtor",
+      "value": ""
+    },
+    {
+      "key": "poorDebtor",
+      "value": ""
+    },
+    {
+      "key": "velDebtor",
+      "value": ""
+    },
+    {
+      "key": "velCreditor",
+      "value": ""
+    },
+    {
+      "key": "idemKey",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
+      "value": ""
+    },
+    {
+      "key": "boundaryId",
+      "value": ""
+    },
+    {
+      "key": "highValueId",
+      "value": ""
+    },
+    {
+      "key": "sanctionedId",
+      "value": ""
+    },
+    {
+      "key": "poorId",
+      "value": ""
+    },
+    {
+      "key": "directPaymentId",
+      "value": ""
+    },
+    {
+      "key": "tmpId",
+      "value": ""
+    },
+    {
+      "key": "velocityIds",
+      "value": ""
+    },
+    {
+      "key": "rateLimitCodes",
+      "value": ""
+    },
+    {
+      "key": "pollAttempts",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Pre-flight (are all services up?)",
+      "item": [
+        {
+          "name": "Gateway liveness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ledger liveness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{ledgerUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Orchestrator liveness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{orchestratorUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fraud liveness",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{fraudUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Auth (local profile only)",
+      "item": [
+        {
+          "name": "Get dev token (all scopes)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/dev/token?sub=postman-user",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Gateway must run with SPRING_PROFILES_ACTIVE=local. Production tokens come from Entra ID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('token', pm.response.json().access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get read-only token (accounts:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/dev/token?sub=postman-reader&scope=accounts:read",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('readToken', pm.response.json().access_token);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Accounts",
+      "item": [
+        {
+          "name": "Create account (debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{debtorIban}}\",\n  \"ownerName\": \"Postman debtor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('debtorIban', genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create account (creditor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{creditorIban}}\",\n  \"ownerName\": \"Postman creditor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('creditorIban', genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create duplicate account -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{debtorIban}}\",\n  \"ownerName\": \"Duplicate\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('problem code is duplicate-account', () => pm.expect(pm.response.json().code).to.eql('duplicate-account'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create account with invalid IBAN -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"NL00INVALID\",\n  \"ownerName\": \"Bad\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('problem code is validation-failed', () => pm.expect(pm.response.json().code).to.eql('validation-failed'));",
+                  "pm.test('error names the field', () => pm.expect(pm.response.json().errors[0].field).to.eql('iban'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit 1000.00",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"1000.00\",\n  \"reference\": \"postman funding\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit with 3 decimals -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"1.001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('problem code is validation-failed', () => pm.expect(pm.response.json().code).to.eql('validation-failed'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get debtor (balance 1000.00)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('balance is 1000', () => pm.expect(Number(pm.response.json().balance)).to.eql(1000));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Statement (one DEPOSIT)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}/entries"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test('one entry', () => pm.expect(b.totalElements).to.eql(1));",
+                  "pm.test('it is a DEPOSIT', () => pm.expect(b.content[0].entryType).to.eql('DEPOSIT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown account -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/NL91ABNA0417164300x"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.request.url.update(pm.environment.get('baseUrl') + '/api/v1/accounts/' + genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('problem code is account-not-found', () => pm.expect(pm.response.json().code).to.eql('account-not-found'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Payment happy path (idempotency + saga)",
+      "item": [
+        {
+          "name": "Initiate payment 125.00 -> 202",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"125.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('paymentId', pm.response.json().paymentId);",
+                  "pm.test('starts PENDING', () => pm.expect(pm.response.json().status).to.eql('PENDING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Retry with SAME key -> replay",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"125.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('replay header', () => pm.response.to.have.header('Idempotent-Replayed', 'true'));",
+                  "pm.test('same payment id', () => pm.expect(pm.response.json().paymentId).to.eql(pm.collectionVariables.get('paymentId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same key, DIFFERENT amount -> 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"126.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+                  "pm.test('problem code is idempotency-key-reused', () => pm.expect(pm.response.json().code).to.eql('idempotency-key-reused'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll until COMPLETED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}",
+            "description": "Run through the Collection Runner: this request re-runs itself (1s apart) until the payment leaves PENDING."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const attempts = Number(pm.collectionVariables.get('pollAttempts') || 0);",
+                  "if (body.status === 'PENDING' && attempts < 25) {",
+                  "  pm.collectionVariables.set('pollAttempts', attempts + 1);",
+                  "  setTimeout(() => {}, 1000);",
+                  "  postman.setNextRequest(pm.info.requestName);   // keep polling (use the Collection Runner)",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollAttempts', 0);",
+                  "  pm.test('final status is COMPLETED', () => pm.expect(body.status).to.eql('COMPLETED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Debtor balance is now 875.00",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('balance is 875', () => pm.expect(Number(pm.response.json().balance)).to.eql(875));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Creditor balance is now 125.00",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{creditorIban}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('balance is 125', () => pm.expect(Number(pm.response.json().balance)).to.eql(125));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Debtor statement has a DEBIT",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}/entries"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('DEBIT posted', () => pm.expect(pm.response.json().content.map(e => e.entryType)).to.include('DEBIT'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Fraud rules and failure outcomes",
+      "item": [
+        {
+          "name": "Create account (rich debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{richDebtor}}\",\n  \"ownerName\": \"Postman rich debtor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('richDebtor', genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit 20000.00 (rich debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{richDebtor}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"20000.00\",\n  \"reference\": \"postman funding\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Boundary: exactly 10000.00 is allowed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{richDebtor}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"10000.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('boundaryId', pm.response.json().paymentId);",
+                  "pm.test('starts PENDING', () => pm.expect(pm.response.json().status).to.eql('PENDING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll boundary payment -> COMPLETED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/{{boundaryId}}",
+            "description": "Run through the Collection Runner: this request re-runs itself (1s apart) until the payment leaves PENDING."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const attempts = Number(pm.collectionVariables.get('pollAttempts') || 0);",
+                  "if (body.status === 'PENDING' && attempts < 25) {",
+                  "  pm.collectionVariables.set('pollAttempts', attempts + 1);",
+                  "  setTimeout(() => {}, 1000);",
+                  "  postman.setNextRequest(pm.info.requestName);   // keep polling (use the Collection Runner)",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollAttempts', 0);",
+                  "  pm.test('final status is COMPLETED', () => pm.expect(body.status).to.eql('COMPLETED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "High value: 10000.01",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{richDebtor}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"10000.01\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('highValueId', pm.response.json().paymentId);",
+                  "pm.test('starts PENDING', () => pm.expect(pm.response.json().status).to.eql('PENDING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll high-value payment -> REJECTED (HIGH_VALUE)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/{{highValueId}}",
+            "description": "Run through the Collection Runner: this request re-runs itself (1s apart) until the payment leaves PENDING."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const attempts = Number(pm.collectionVariables.get('pollAttempts') || 0);",
+                  "if (body.status === 'PENDING' && attempts < 25) {",
+                  "  pm.collectionVariables.set('pollAttempts', attempts + 1);",
+                  "  setTimeout(() => {}, 1000);",
+                  "  postman.setNextRequest(pm.info.requestName);   // keep polling (use the Collection Runner)",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollAttempts', 0);",
+                  "  pm.test('final status is REJECTED', () => pm.expect(body.status).to.eql('REJECTED'));",
+                  "  pm.test('failureReason is HIGH_VALUE', () => pm.expect(body.failureReason).to.eql('HIGH_VALUE'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sanctioned creditor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{richDebtor}}\",\n  \"creditorIban\": \"NL02ABNA0123456789\",\n  \"amount\": \"10.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('sanctionedId', pm.response.json().paymentId);",
+                  "pm.test('starts PENDING', () => pm.expect(pm.response.json().status).to.eql('PENDING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll sanctioned payment -> REJECTED (SANCTIONED_IBAN)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/{{sanctionedId}}",
+            "description": "Run through the Collection Runner: this request re-runs itself (1s apart) until the payment leaves PENDING."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const attempts = Number(pm.collectionVariables.get('pollAttempts') || 0);",
+                  "if (body.status === 'PENDING' && attempts < 25) {",
+                  "  pm.collectionVariables.set('pollAttempts', attempts + 1);",
+                  "  setTimeout(() => {}, 1000);",
+                  "  postman.setNextRequest(pm.info.requestName);   // keep polling (use the Collection Runner)",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollAttempts', 0);",
+                  "  pm.test('final status is REJECTED', () => pm.expect(body.status).to.eql('REJECTED'));",
+                  "  pm.test('failureReason is SANCTIONED_IBAN', () => pm.expect(body.failureReason).to.eql('SANCTIONED_IBAN'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create account (poor debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{poorDebtor}}\",\n  \"ownerName\": \"Postman poor debtor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('poorDebtor', genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit 50.00 (poor debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{poorDebtor}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"50.00\",\n  \"reference\": \"postman funding\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Insufficient funds: pay 75.00 from a 50.00 account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{poorDebtor}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"75.00\",\n  \"reference\": \"postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('poorId', pm.response.json().paymentId);",
+                  "pm.test('starts PENDING', () => pm.expect(pm.response.json().status).to.eql('PENDING'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll -> FAILED (ledger said insufficient-funds)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/{{poorId}}",
+            "description": "Run through the Collection Runner: this request re-runs itself (1s apart) until the payment leaves PENDING."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "const attempts = Number(pm.collectionVariables.get('pollAttempts') || 0);",
+                  "if (body.status === 'PENDING' && attempts < 25) {",
+                  "  pm.collectionVariables.set('pollAttempts', attempts + 1);",
+                  "  setTimeout(() => {}, 1000);",
+                  "  postman.setNextRequest(pm.info.requestName);   // keep polling (use the Collection Runner)",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollAttempts', 0);",
+                  "  pm.test('final status is FAILED', () => pm.expect(body.status).to.eql('FAILED'));",
+                  "  pm.test('failureReason is insufficient-funds', () => pm.expect(body.failureReason).to.eql('insufficient-funds'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poor debtor balance unchanged (50.00)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{poorDebtor}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('balance is 50', () => pm.expect(Number(pm.response.json().balance)).to.eql(50));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Fraud screening runs asynchronously over Service Bus. Sanctions need the fraud service running with the 'local' profile (demo list)."
+    },
+    {
+      "name": "5. Velocity rule (6 payments within 60s)",
+      "item": [
+        {
+          "name": "Create account (velocity debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"iban\": \"{{velDebtor}}\",\n  \"ownerName\": \"Postman velocity debtor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('velDebtor', genIban());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit 100.00 (velocity debtor)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{velDebtor}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"100.00\",\n  \"reference\": \"postman funding\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fire 6 payments in parallel",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Sends the 6 POSTs from the pre-request script; the request itself is just a health check."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function genIban(){const bban='ABNA'+String(Math.floor(Math.random()*1e10)).padStart(10,'0');const num=BigInt((bban+'NL00').split('').map(c=>parseInt(c,36)).join(''));return 'NL'+String(98n-num%97n).padStart(2,'0')+bban;}",
+                  "pm.collectionVariables.set('velCreditor', genIban());",
+                  "const base = pm.environment.get('baseUrl'), token = pm.collectionVariables.get('token');",
+                  "const debtor = pm.collectionVariables.get('velDebtor'), creditor = pm.collectionVariables.get('velCreditor');",
+                  "const ids = []; let done = 0; const N = 6;",
+                  "pm.collectionVariables.set('velocityIds', '[]');",
+                  "for (let i = 0; i < N; i++) {",
+                  "  pm.sendRequest({ url: base + '/api/v1/payments', method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token,",
+                  "              'Idempotency-Key': pm.variables.replaceIn('{{$guid}}') },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ debtorIban: debtor, creditorIban: creditor, amount: '1.00', reference: 'velocity ' + i }) }",
+                  "  }, (err, res) => {",
+                  "    if (!err && res.code === 202) { ids.push(res.json().paymentId); }",
+                  "    if (++done === N) { pm.collectionVariables.set('velocityIds', JSON.stringify(ids)); }",
+                  "  });",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('all 6 payments accepted (202)', () => pm.expect(JSON.parse(pm.collectionVariables.get('velocityIds'))).to.have.lengthOf(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify: exactly one REJECTED for VELOCITY, five COMPLETED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const ids = JSON.parse(pm.collectionVariables.get('velocityIds'));",
+                  "const base = pm.environment.get('baseUrl'), token = pm.collectionVariables.get('token');",
+                  "function poll(attempt) {",
+                  "  const statuses = []; let remaining = ids.length;",
+                  "  ids.forEach(id => pm.sendRequest({ url: base + '/api/v1/payments/' + id, header: { Authorization: 'Bearer ' + token } }, (err, res) => {",
+                  "    statuses.push(res.json());",
+                  "    if (--remaining === 0) {",
+                  "      const pending = statuses.filter(s => s.status === 'PENDING').length;",
+                  "      if (pending > 0 && attempt < 40) { setTimeout(() => poll(attempt + 1), 1000); return; }",
+                  "      const rejected = statuses.filter(s => s.status === 'REJECTED');",
+                  "      pm.test('exactly one payment rejected', () => pm.expect(rejected).to.have.lengthOf(1));",
+                  "      pm.test('rejected for VELOCITY', () => pm.expect(rejected[0].failureReason).to.eql('VELOCITY'));",
+                  "      pm.test('five completed', () => pm.expect(statuses.filter(s => s.status === 'COMPLETED')).to.have.lengthOf(5));",
+                  "    }",
+                  "  }));",
+                  "}",
+                  "poll(0);"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Limit is 5 payments per debtor per 60s. Wait a minute before re-running this folder."
+    },
+    {
+      "name": "6. Gateway security and edge cases",
+      "item": [
+        {
+          "name": "No token -> 401 problem+json",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('problem code is unauthorized', () => pm.expect(pm.response.json().code).to.eql('unauthorized'));",
+                  "pm.test('correlation id present even on 401', () => pm.response.to.have.header('X-Correlation-ID'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read-only token cannot POST a payment -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "forbidden-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"1.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{readToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('problem code is forbidden', () => pm.expect(pm.response.json().code).to.eql('forbidden'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Internal ledger endpoint is not exposed -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"00000000-0000-0000-0000-000000000001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing Idempotency-Key -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"1.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('problem code is invalid-payment', () => pm.expect(pm.response.json().code).to.eql('invalid-payment'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid IBAN in payment -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "bad-iban-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"NL00BAD\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"1.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('field debtorIban', () => pm.expect(pm.response.json().errors[0].field).to.eql('debtorIban'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Amount above SEPA Instant limit -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "too-big-1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"100000.01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('field amount', () => pm.expect(pm.response.json().errors[0].field).to.eql('amount'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown payment -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/payments/00000000-0000-0000-0000-00000000dead"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('problem code is payment-not-found', () => pm.expect(pm.response.json().code).to.eql('payment-not-found'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Valid X-Correlation-ID is echoed once",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Correlation-ID",
+                "value": "pm-corr-123"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('echoed', () => pm.expect(pm.response.headers.get('X-Correlation-ID')).to.eql('pm-corr-123'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsafe X-Correlation-ID is replaced",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Correlation-ID",
+                "value": "bad id with spaces"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/accounts/{{debtorIban}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('replaced by a UUID', () => pm.expect(pm.response.headers.get('X-Correlation-ID')).to.match(/^[0-9a-f-]{36}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rate limit: 40 rapid calls produce at least one 429",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health/liveness",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Payments bucket: 10 req/s, burst 20, per token subject. Leave a few seconds before other requests."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const base = pm.environment.get('baseUrl'), token = pm.collectionVariables.get('token');",
+                  "let done = 0; const codes = []; const N = 40;",
+                  "for (let i = 0; i < N; i++) {",
+                  "  pm.sendRequest({ url: base + '/api/v1/payments/00000000-0000-0000-0000-00000000beef', header: { Authorization: 'Bearer ' + token } },",
+                  "    (err, res) => { codes.push(err ? 0 : res.code); if (++done === N) { pm.collectionVariables.set('rateLimitCodes', JSON.stringify(codes)); } });",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const codes = JSON.parse(pm.collectionVariables.get('rateLimitCodes') || '[]');",
+                  "pm.test('some requests were throttled (429)', () => pm.expect(codes).to.include(429));",
+                  "pm.test('the rest reached the service (404)', () => pm.expect(codes).to.include(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Run last: the rate-limit test empties the caller's bucket."
+    },
+    {
+      "name": "7. Direct ledger calls (internal, bypass the gateway)",
+      "item": [
+        {
+          "name": "Settle transfer 10.00 -> 201",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ledgerUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{directPaymentId}}\",\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"10.00\",\n  \"reference\": \"direct\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('directPaymentId', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same paymentId again -> 200 (idempotent replay)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ledgerUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{directPaymentId}}\",\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"10.00\",\n  \"reference\": \"direct\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same paymentId, different amount -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ledgerUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{directPaymentId}}\",\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"11.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('problem code is idempotency-conflict', () => pm.expect(pm.response.json().code).to.eql('idempotency-conflict'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reverse (saga compensation) -> 200 REVERSED",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{ledgerUrl}}/api/v1/transfers/{{directPaymentId}}/reversal",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('REVERSED', () => pm.expect(pm.response.json().status).to.eql('REVERSED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reverse again -> 200 (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{ledgerUrl}}/api/v1/transfers/{{directPaymentId}}/reversal",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Insufficient funds -> 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{ledgerUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{tmpId}}\",\n  \"debtorIban\": \"{{debtorIban}}\",\n  \"creditorIban\": \"{{creditorIban}}\",\n  \"amount\": \"999999.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('tmpId', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 422', () => pm.response.to.have.status(422));",
+                  "pm.test('problem code is insufficient-funds', () => pm.expect(pm.response.json().code).to.eql('insufficient-funds'));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Talks to the ledger on :8081 directly. In Kubernetes only the gateway and orchestrator may reach it."
+    }
+  ]
+}

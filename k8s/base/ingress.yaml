@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-gateway
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+spec:
+  ingressClassName: webapprouting.kubernetes.azure.com   # AKS managed NGINX (web application routing add-on)
+  tls:
+    - hosts: [api.example.com]
+      secretName: sepa-api-tls                            # create out-of-band (Key Vault certificate or cert-manager)
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  number: 80

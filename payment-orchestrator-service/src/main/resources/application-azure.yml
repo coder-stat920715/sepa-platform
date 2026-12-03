@@ -1,0 +1,40 @@
+# Key Vault secret                       ->  Spring property
+#   spring-datasource-username/password  ->  spring.datasource.username / password
+#   spring-data-redis-password           ->  spring.data.redis.password   (Azure Cache for Redis access key)
+spring:
+  cloud:
+    azure:
+      credential:
+        managed-identity-enabled: true
+        client-id: ${AZURE_CLIENT_ID:}
+      keyvault:
+        secret:
+          property-source-enabled: true
+          property-sources:
+            - name: sepa-keyvault
+              endpoint: ${KEY_VAULT_ENDPOINT}
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST}:5432/payments?sslmode=require
+  data:
+    redis:
+      host: ${REDIS_HOST}                       # <name>.redis.cache.windows.net
+      port: 6380
+      ssl:
+        enabled: true
+
+sepa:
+  messaging:
+    service-bus:
+      connection-string: ""                     # empty => managed identity (no secret at all)
+      fully-qualified-namespace: ${SERVICEBUS_NAMESPACE}   # <name>.servicebus.windows.net
+  ledger:
+    base-url: ${LEDGER_BASE_URL:http://account-ledger-service}
+
+management:
+  tracing:
+    sampling:
+      probability: 0.0
+  otlp:
+    tracing:
+      export:
+        enabled: false

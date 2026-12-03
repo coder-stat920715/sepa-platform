@@ -1,0 +1,2 @@
+com.sepaplatform.common.messaging.ServiceBusMessagingAutoConfiguration
+com.sepaplatform.common.outbox.OutboxAutoConfiguration

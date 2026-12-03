@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sepa
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - account-ledger-service.yaml
+  - payment-orchestrator-service.yaml
+  - fraud-screening-service.yaml
+  - api-gateway.yaml
+  - networkpolicies.yaml
+  - ingress.yaml
+# The pipeline points these placeholders at ACR with: kustomize edit set image sepa/<name>=<acr>/sepa/<name>:<tag>
+images:
+  - name: sepa/account-ledger-service
+  - name: sepa/payment-orchestrator-service
+  - name: sepa/fraud-screening-service
+  - name: sepa/api-gateway

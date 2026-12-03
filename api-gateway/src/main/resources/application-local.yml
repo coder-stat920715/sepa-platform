@@ -1,0 +1,4 @@
+# SPRING_PROFILES_ACTIVE=local : HS256 tokens from GET /dev/token. NEVER enable outside a developer machine.
+logging:
+  level:
+    com.sepaplatform: DEBUG

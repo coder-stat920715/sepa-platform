@@ -1,0 +1,168 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud-screening-service
+  labels:
+    app.kubernetes.io/name: fraud-screening-service
+    app.kubernetes.io/part-of: sepa-platform
+spec:
+  # replicas are owned by the HorizontalPodAutoscaler below
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fraud-screening-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fraud-screening-service
+        app.kubernetes.io/part-of: sepa-platform
+        azure.workload.identity/use: "true"      # injects the federated token for the managed identity
+    spec:
+      serviceAccountName: fraud-screening-service
+      terminationGracePeriodSeconds: 40          # Spring graceful shutdown (20s) + preStop delay
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fraud-screening-service
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fraud-screening-service
+      containers:
+        - name: app
+          image: sepa/fraud-screening-service
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8083
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: azure
+            - name: APPLICATIONINSIGHTS_ROLE_NAME
+              value: fraud-screening-service
+            - name: APPLICATIONINSIGHTS_CONNECTION_STRING
+              valueFrom:
+                configMapKeyRef:
+                  name: sepa-config
+                  key: APPLICATIONINSIGHTS_CONNECTION_STRING
+            - name: KEY_VAULT_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: sepa-config
+                  key: KEY_VAULT_ENDPOINT_FRAUD
+            - name: POSTGRES_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: sepa-config
+                  key: POSTGRES_HOST
+            - name: REDIS_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: sepa-config
+                  key: REDIS_HOST
+            - name: SERVICEBUS_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: sepa-config
+                  key: SERVICEBUS_NAMESPACE
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]          # let the endpoint controller drain us before SIGTERM handling
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraud-screening-service
+  labels:
+    app.kubernetes.io/name: fraud-screening-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: fraud-screening-service
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fraud-screening-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fraud-screening-service
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fraud-screening-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fraud-screening-service

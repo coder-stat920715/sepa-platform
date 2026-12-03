@@ -1,0 +1,113 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: api-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  reactor:
+    context-propagation: auto
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 10s
+      default-filters:
+        - DedupeResponseHeader=X-Correlation-ID, RETAIN_FIRST
+        - RemoveRequestHeader=Cookie
+      routes:
+        # Only these two prefixes are public. /api/v1/transfers (ledger settlement) and the fraud service are
+        # internal: they are deliberately not routed, and Spring Security denies everything else.
+        - id: accounts
+          uri: ${gateway.upstream.ledger-url}
+          predicates:
+            - Path=/api/v1/accounts,/api/v1/accounts/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                key-resolver: "#{@principalKeyResolver}"
+                redis-rate-limiter.replenishRate: ${gateway.rate-limit.accounts.replenish-rate:50}
+                redis-rate-limiter.burstCapacity: ${gateway.rate-limit.accounts.burst-capacity:100}
+                redis-rate-limiter.requestedTokens: 1
+            - name: CircuitBreaker
+              args:
+                name: ledgerCircuitBreaker
+                fallbackUri: forward:/fallback/ledger
+            # Only idempotent GETs are retried by the gateway. POSTs are never replayed here:
+            # clients retry safely with their Idempotency-Key instead.
+            - name: Retry
+              args:
+                retries: 2
+                methods: GET
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE
+                backoff:
+                  firstBackoff: 50ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: false
+        - id: payments
+          uri: ${gateway.upstream.payments-url}
+          predicates:
+            - Path=/api/v1/payments,/api/v1/payments/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                key-resolver: "#{@principalKeyResolver}"
+                redis-rate-limiter.replenishRate: ${gateway.rate-limit.payments.replenish-rate:10}
+                redis-rate-limiter.burstCapacity: ${gateway.rate-limit.payments.burst-capacity:20}
+                redis-rate-limiter.requestedTokens: 1
+            - name: CircuitBreaker
+              args:
+                name: paymentsCircuitBreaker
+                fallbackUri: forward:/fallback/payments
+            - name: Retry
+              args:
+                retries: 2
+                methods: GET
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE
+                backoff:
+                  firstBackoff: 50ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: false
+
+gateway:
+  upstream:
+    ledger-url: ${LEDGER_URL:http://localhost:8081}
+    payments-url: ${PAYMENTS_URL:http://localhost:8082}
+  security:
+    # Microsoft Entra ID: https://login.microsoftonline.com/<tenant>/discovery/v2.0/keys
+    jwk-set-uri: ${JWK_SET_URI:http://localhost:9999/jwks}
+    issuer: ${JWT_ISSUER:}                 # e.g. https://login.microsoftonline.com/<tenant>/v2.0 (empty = not checked)
+    audience: ${JWT_AUDIENCE:api://sepa-platform}
+    local-secret: ${LOCAL_JWT_SECRET:local-dev-secret-change-me-32-bytes-min!}   # profile "local" only
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{traceId:-},%X{spanId:-}]"
